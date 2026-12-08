@@ -1,4 +1,9 @@
+import json
+
 from odoo.exceptions import UserError
+from odoo.tools import file_open
+from odoo.tools.binary import BinaryBytes
+from odoo.tools.json import json_default
 
 from ..tests.common import ProductConfiguratorTestCases
 
@@ -585,3 +590,35 @@ class ConfigurationWizard(ProductConfiguratorTestCases):
             "Error: If value exists\
             Method: get_onchange_domains()",
         )
+
+    def test_17_web_read_dynamic_many2one(self):
+        """The web client reads with load="web": a dynamic many2one field
+        must come with its display name, else it shows "Unnamed"."""
+        product_config_wizard = self._check_wizard_nxt_step()
+        field_name = f"__attribute_{self.attr_fuel.id}"
+        value = product_config_wizard.read([field_name], load="web")[0][field_name]
+        self.assertEqual(value["id"], self.value_gasoline.id)
+        self.assertTrue(value["display_name"])
+        value = product_config_wizard.read([field_name])[0][field_name]
+        self.assertEqual(value[0], self.value_gasoline.id)
+
+    def test_18_onchange_image_json_serializable(self):
+        """Selecting a value sends the configuration image back to the web
+        client: the JSON-RPC response must be serializable. A raw image cannot
+        be decoded as text: serializing it closed the connection without
+        answer ("Working offline" in the web client)."""
+        with file_open("product_configurator/static/img/2-series-coupe.jpg", "rb") as f:
+            self.cfg_tmpl.image_1920 = BinaryBytes(f.read())
+        wizard_action = self.cfg_tmpl.configure_product()
+        wizard = self.env[wizard_action["res_model"]].browse(wizard_action["res_id"])
+        wizard.action_next_step()
+        field_name = wizard._prefixes["field_prefix"] + str(self.attr_fuel.id)
+
+        result = wizard.onchange(
+            {field_name: self.value_gasoline.id},
+            [field_name],
+            {field_name: {"fields": {"display_name": {}}}},
+        )
+
+        json.dumps(result, default=json_default)
+        self.assertTrue(result["value"]["product_img"]["content"])
